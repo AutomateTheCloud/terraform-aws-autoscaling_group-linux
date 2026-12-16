@@ -690,14 +690,14 @@ variable "load_balancer" {
 
 variable "os" {
   description = <<-EOT
-    The operating system of the AMI: `al2023` (Amazon Linux 2023), `ubuntu22` (Ubuntu 22.04 LTS) or `ubuntu24` (Ubuntu 24.04 LTS). It picks the AMI when `ami_id` is not set, and the commands the instances run at boot.
+    The operating system of the AMI: `al2023` (Amazon Linux 2023), `ubuntu22` (Ubuntu 22.04 LTS), `ubuntu24` (Ubuntu 24.04 LTS) or `ubuntu26` (Ubuntu 26.04 LTS). It picks the AMI when `ami_id` is not set, and the commands the instances run at boot.
   EOT
   type        = string
   nullable    = false
 
   validation {
-    condition     = contains(["al2023", "ubuntu22", "ubuntu24"], var.os)
-    error_message = "os must be al2023, ubuntu22 or ubuntu24."
+    condition     = contains(["al2023", "ubuntu22", "ubuntu24", "ubuntu26"], var.os)
+    error_message = "os must be al2023, ubuntu22, ubuntu24 or ubuntu26."
   }
 }
 

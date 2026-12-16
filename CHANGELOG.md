@@ -4,6 +4,21 @@ All notable changes to this module are listed here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-16
+
+### Added
+
+- `os = "ubuntu26"`: Ubuntu 26.04 LTS, on x86_64 or AWS Graviton, with the newest AMI from Canonical's public parameters. The boot commands and setup steps are the same as on Ubuntu 24.04.
+
+### Fixed
+
+- On Ubuntu, a boot failed when a server behind the package mirror's name did not yet have the files of an update the package lists already named: `apt-get upgrade` (`update_packages`) stopped with `404 Not Found`, and the boot commands sent a failure signal. In AWS, 2 of the 9 servers behind `security.ubuntu.com` were in that state for more than an hour after a security update, and 3 Ubuntu boots of 14 failed. The boot commands now try the updates, and the install of Python's `venv` module for the helper scripts, up to 5 times, 30 seconds apart, and refresh the package lists before each new try.
+
+### Changed
+
+- The CodeDeploy agent is installed with AWS's version 2 installer (`latestv2/install` in the agent's Amazon S3 bucket) instead of the version 1.8 installer, on every operating system. Version 1.8 needs Ruby 3.2 or older, and its installer stops on Ubuntu 26.04, which has Ruby 3.3. Version 2 needs no Ruby, so the module no longer installs Ruby (`ruby` on Amazon Linux 2023, `ruby-full` on Ubuntu): if your deployment scripts use Ruby, use an AMI that has it, or install it in the revision's own `BeforeInstall` script. `user_data_scripts` run after the agent starts, so a deployment to a new instance can begin before they have installed anything. AWS documents version 2.1 as the [minimum supported version](https://docs.aws.amazon.com/codedeploy/latest/userguide/codedeploy-agent.html) of the agent. The version 2 installer takes about a minute longer on each new instance: it restarts the agent right after the package has started it, and the agent takes about 75 seconds to stop.
+- Changing to this version changes the Ubuntu user data, which replaces Ubuntu instances in a rolling update; their replacements get version 2 of the agent. Amazon Linux 2023 instances are not replaced: only their setup steps change, which `cfn-hup` applies to running instances, and an instance that has the agent keeps the version it has.
+
 ## [1.0.2] - 2026-10-07
 
 ### Fixed
@@ -46,7 +61,8 @@ Initial release.
 - A `metadata` output with everything the module created.
 - Offline tests, and examples for a basic deployment, a complete one, Network and Classic Load Balancers, Spot Instances, a pinned AMI with rolling updates, and Parameter Store.
 
-[Unreleased]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/releases/tag/v1.0.0

@@ -24,6 +24,10 @@ locals {
       x86_64 = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
       arm64  = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
     }
+    ubuntu26 = {
+      x86_64 = "/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+      arm64  = "/aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+    }
   }
   ami_id = var.ami_id != null ? var.ami_id : data.aws_ssm_parameter.ami.insecure_value
 

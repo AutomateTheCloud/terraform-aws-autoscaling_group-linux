@@ -80,8 +80,28 @@ run "codedeploy_agent_installed_on_al2023" {
     codedeploy = { application_name = "app", service_role_arn = "arn:aws:iam::111111111111:role/cd" }
   }
   assert {
-    condition     = startswith(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "dnf -y install ruby && curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-us-east-1.s3.us-east-1.amazonaws.com/latest/install") && local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["02_start"].command == "systemctl daemon-reload && systemctl enable codedeploy-agent && systemctl start codedeploy-agent && systemctl is-active --quiet codedeploy-agent"
+    condition     = startswith(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-us-east-1.s3.us-east-1.amazonaws.com/latestv2/install && chmod +x /tmp/codedeploy-install && /tmp/codedeploy-install auto && ") && local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["02_start"].command == "systemctl daemon-reload && systemctl enable codedeploy-agent && systemctl start codedeploy-agent && systemctl is-active --quiet codedeploy-agent"
     error_message = "The agent must be installed, then started."
+  }
+}
+
+# Version 1.8 of the CodeDeploy agent needs Ruby 3.2 or older. Ubuntu 26.04 has Ruby 3.3: the
+# version 1.8 installer (latest/install) stopped there with "Ruby version 2.x, 3.x needs to be
+# installed", and the setup failed (seen in AWS). Version 2 of the agent needs no Ruby, and its
+# installer (latestv2/install) is used on every operating system.
+run "codedeploy_agent_needs_no_ruby" {
+  command = apply
+  variables {
+    os         = "ubuntu26"
+    codedeploy = { application_name = "app", service_role_arn = "arn:aws:iam::111111111111:role/cd" }
+  }
+  assert {
+    condition     = local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command == "curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-us-east-1.s3.us-east-1.amazonaws.com/latestv2/install && chmod +x /tmp/codedeploy-install && /tmp/codedeploy-install auto && rm -f /tmp/codedeploy-install"
+    error_message = "The agent is installed with the version 2 installer, and nothing else."
+  }
+  assert {
+    condition     = !strcontains(lower(jsonencode(local.template.Resources.LaunchTemplate.Metadata)), "ruby") && !strcontains(lower(local.user_data), "ruby")
+    error_message = "Nothing in the setup installs or needs Ruby."
   }
 }
 
@@ -183,10 +203,10 @@ run "ubuntu_apt_waits_for_locks" {
   }
   assert {
     condition = (
-      length([for l in split("\n", local.user_data) : l if can(regex("^\\s*(if ! )?apt-get ", l))]) == 3 &&
-      alltrue([for l in split("\n", local.user_data) : strcontains(l, "apt-get \"$${APT_OPTIONS[@]}\" ") if can(regex("^\\s*(if ! )?apt-get ", l))])
+      length([for l in split("\n", local.user_data) : l if can(regex("^\\s*(if (! )?)?apt-get ", l))]) == 3 &&
+      alltrue([for l in split("\n", local.user_data) : strcontains(l, "apt-get \"$${APT_OPTIONS[@]}\" ") if can(regex("^\\s*(if (! )?)?apt-get ", l))])
     )
-    error_message = "Every apt-get in the boot script (update, upgrade, install) uses APT_OPTIONS."
+    error_message = "Every apt-get in the boot script (the first update, and the retried command and update) uses APT_OPTIONS."
   }
   assert {
     condition = alltrue(flatten([
@@ -209,12 +229,38 @@ run "ubuntu_apt_waits_for_locks" {
   }
   assert {
     condition = (
-      strcontains(local.user_data, "apt-get \"$${APT_OPTIONS[@]}\" upgrade || fail ") &&
-      strcontains(local.user_data, "apt-get \"$${APT_OPTIONS[@]}\" install python3-venv || fail ") &&
+      strcontains(local.user_data, "apt_get_retry upgrade || fail ") &&
+      strcontains(local.user_data, "apt_get_retry install python3-venv || fail ") &&
       strcontains(local.user_data, "python3 -m venv /opt/aws/cfn-bootstrap || fail ") &&
       strcontains(local.user_data, "aws-cfn-bootstrap-py3-latest.tar.gz || fail ")
     )
     error_message = "A failed upgrade or helper install stops the script with a failure signal."
+  }
+}
+
+# Servers behind security.ubuntu.com did not have the files of a security update the package
+# lists already named, and apt-get upgrade stopped with "404 Not Found": 3 Ubuntu boots of 14 failed, on 22.04 and
+# 26.04, while 2 of the name's 9 servers were in that state (seen in AWS). The upgrade and the
+# python3-venv install are tried up to 5 times, with the package lists refreshed in between,
+# before the boot stops with a failure signal.
+run "ubuntu_apt_retries_mirror_errors" {
+  command = apply
+  variables {
+    os = "ubuntu26"
+  }
+  assert {
+    condition = can(regex(
+      "(?s)apt_get_retry\\(\\) \\{\\n  local attempt\\n  for attempt in 1 2 3 4 5; do\\n    if apt-get \"\\$\\{APT_OPTIONS\\[@\\]\\}\" \"\\$@\"; then\\n      return 0\\n    fi\\n    if \\[ \"\\$attempt\" -lt 5 \\]; then\\n.*sleep 30\\n      apt-get \"\\$\\{APT_OPTIONS\\[@\\]\\}\" update \\|\\| true\\n    fi\\n  done\\n  return 1\\n\\}",
+      local.user_data
+    ))
+    error_message = "apt_get_retry tries a command 5 times, 30 seconds apart, refreshing the package lists before each new try, and fails after the last."
+  }
+  assert {
+    condition = (
+      !can(regex("(?m)^\\s*apt-get [^\\n]* (upgrade|install)", local.user_data)) &&
+      length(regexall("(?m)^\\s*apt_get_retry (upgrade|install python3-venv) \\|\\| fail ", local.user_data)) == 2
+    )
+    error_message = "The upgrade and the python3-venv install go through apt_get_retry, and stop the boot when it fails."
   }
 }
 

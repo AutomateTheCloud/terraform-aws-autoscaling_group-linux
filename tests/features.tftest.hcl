@@ -153,7 +153,7 @@ run "ubuntu_with_everything" {
     error_message = "Unexpected codedeploy.dat."
   }
   assert {
-    condition     = strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "install ruby-full && curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-us-east-1.s3.us-east-1.amazonaws.com/latest/install")
+    condition     = strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-us-east-1.s3.us-east-1.amazonaws.com/latestv2/install")
     error_message = "The CodeDeploy agent is installed from the Region's bucket."
   }
   assert {
@@ -194,6 +194,43 @@ run "ubuntu_with_everything" {
   assert {
     condition     = length(aws_iam_role_policy.this) == 1
     error_message = "The role gets the module's policy."
+  }
+}
+
+# Ubuntu 26.04 has its own AMI parameters, and the same boot commands and setup steps as the
+# other Ubuntu releases.
+run "ubuntu26" {
+  command = apply
+  variables {
+    os              = "ubuntu26"
+    efs_file_system = { id = "fs-0123456789abcdef0", security_group_id = "sg-0fedcba9876543210" }
+    codedeploy      = { application_name = "web-app", service_role_arn = "arn:aws:iam::111111111111:role/codedeploy" }
+  }
+  assert {
+    condition     = data.aws_ssm_parameter.ami.name == "/aws/service/canonical/ubuntu/server/26.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+    error_message = "Expected the Ubuntu 26.04 amd64 parameter."
+  }
+  assert {
+    condition     = local.ami_parameters.ubuntu26.arm64 == "/aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+    error_message = "Expected the Ubuntu 26.04 arm64 parameter."
+  }
+  assert {
+    condition = (
+      strcontains(local.user_data, "CFN_BIN=/opt/aws/cfn-bootstrap/bin") &&
+      strcontains(local.user_data, "apt_get_retry upgrade || fail ") &&
+      strcontains(local.user_data, "python3 -m venv /opt/aws/cfn-bootstrap || fail ")
+    )
+    error_message = "Ubuntu 26.04 takes the Ubuntu boot commands."
+  }
+  assert {
+    condition = (
+      strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].efs.commands["01_install"].command, "install nfs-common stunnel4") &&
+      strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].efs.commands["02_mount"].command, "/usr/local/sbin/mount-efs stunnel fs-0123456789abcdef0 /efs ") &&
+      strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].cloudwatch_agent.commands["01_install"].command, "/ubuntu/$(dpkg --print-architecture)/latest/amazon-cloudwatch-agent.deb") &&
+      !contains(keys(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].cloudwatch_agent.commands), "02_rsyslog") &&
+      toset([for f in jsondecode(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].cloudwatch_agent.files["/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json"].content).logs.logs_collected.files.collect_list : f.file_path]) == toset(["/var/log/syslog", "/var/log/auth.log", "/var/log/cloud-init-output.log", "/var/log/cfn-init.log"])
+    )
+    error_message = "Ubuntu 26.04 takes the Ubuntu setup steps and log files."
   }
 }
 

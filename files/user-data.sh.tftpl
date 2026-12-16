@@ -60,6 +60,26 @@ if ! apt-get "$${APT_OPTIONS[@]}" update; then
   echo "apt-get update failed: continuing with the package lists the AMI has" >&2
 fi
 
+# Ubuntu's mirrors can list a package version before every server behind the mirror's name
+# has its files, and apt-get then stops with "404 Not Found" (seen in AWS, on
+# security.ubuntu.com after a security update). Another try can reach a server that has
+# them: refresh the package lists and try again, up to 5 times, 30 seconds apart. Packages
+# already downloaded are kept, so each try fetches only what is missing.
+apt_get_retry() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if apt-get "$${APT_OPTIONS[@]}" "$@"; then
+      return 0
+    fi
+    if [ "$attempt" -lt 5 ]; then
+      echo "apt-get $1 failed, attempt $attempt of 5: trying again in 30 seconds" >&2
+      sleep 30
+      apt-get "$${APT_OPTIONS[@]}" update || true
+    fi
+  done
+  return 1
+}
+
 # The CloudFormation helper scripts are not packaged for Ubuntu. Use the ones the AMI has, if
 # any, linked into $CFN_BIN, where the rest of the setup runs them from. Otherwise install
 # them from AWS into their own Python environment, which Ubuntu 23.04 and later require for
@@ -79,7 +99,7 @@ if [ ! -x "$CFN_BIN/cfn-init" ]; then
       ln -sfn "$${AMI_CFN_INIT%/*}/$tool" "$CFN_BIN/$tool"
     done
   else
-    apt-get "$${APT_OPTIONS[@]}" install python3-venv || fail "apt-get install python3-venv failed: cannot install the CloudFormation helper scripts"
+    apt_get_retry install python3-venv || fail "apt-get install python3-venv failed: cannot install the CloudFormation helper scripts"
     python3 -m venv /opt/aws/cfn-bootstrap || fail "python3 -m venv failed: cannot install the CloudFormation helper scripts"
     /opt/aws/cfn-bootstrap/bin/pip install --quiet https://s3.amazonaws.com/cloudformation-examples/aws-cfn-bootstrap-py3-latest.tar.gz || fail "pip install of the CloudFormation helper scripts failed"
   fi
@@ -90,7 +110,7 @@ fi
 systemctl stop cfn-hup.service 2>/dev/null || true
 %{ if update_packages ~}
 
-apt-get "$${APT_OPTIONS[@]}" upgrade || fail "apt-get upgrade failed: the updates (update_packages) were not installed"
+apt_get_retry upgrade || fail "apt-get upgrade failed: the updates (update_packages) were not installed"
 %{ endif ~}
 %{ endif ~}
 

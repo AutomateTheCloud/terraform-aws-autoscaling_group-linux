@@ -91,6 +91,14 @@ run "os_amzn2" {
   expect_failures = [var.os]
 }
 
+run "os_ubuntu_without_lts_release" {
+  command = plan
+  variables {
+    os = "ubuntu25"
+  }
+  expect_failures = [var.os]
+}
+
 run "architecture" {
   command = plan
   variables {
