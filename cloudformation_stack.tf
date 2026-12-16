@@ -208,11 +208,13 @@ locals {
             mode    = "000444", owner = "root", group = "root"
           }
         }
+        # Version 2 of the agent, from the installer under latestv2/. The installer under
+        # latest/ installs version 1.8, which needs Ruby 3.2 or older: Ubuntu 26.04 has Ruby
+        # 3.3, and that installer stops there. Version 2 needs no Ruby.
         commands = {
           "01_install" = {
             command = join(" && ", [
-              local.is_ubuntu ? "${local.install} ruby-full" : "${local.install} ruby",
-              "curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-${local.aws.region.name}.${local.s3_endpoint}/latest/install",
+              "curl -fsSL -o /tmp/codedeploy-install https://aws-codedeploy-${local.aws.region.name}.${local.s3_endpoint}/latestv2/install",
               "chmod +x /tmp/codedeploy-install",
               "/tmp/codedeploy-install auto",
               "rm -f /tmp/codedeploy-install",

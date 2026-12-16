@@ -7,7 +7,7 @@ Runs a fleet of Linux servers on Amazon EC2 that sets itself up, heals itself, a
 - A change, such as a new AMI, **replaces the instances a few at a time**, keeps the rest in service, and **undoes itself** if the new instances fail.
 - Optionally, an **Application, Network or Classic Load Balancer** sends traffic to the healthy instances, **AWS CodeDeploy** deploys your application to them, an **Amazon EFS** file system is shared between them, and **AWS Systems Manager Parameter Store** gives them their configuration and secrets.
 
-Each instance runs Amazon Linux 2023, Ubuntu 22.04 or Ubuntu 24.04, on Intel and AMD (`x86_64`) or AWS Graviton (`arm64`) processors.
+Each instance runs Amazon Linux 2023, Ubuntu 22.04, Ubuntu 24.04 or Ubuntu 26.04, on Intel and AMD (`x86_64`) or AWS Graviton (`arm64`) processors.
 
 The defaults are the settings most deployments should have. Instances created with only the required inputs have no public IP address, accept no inbound connections, require IMDSv2, encrypt their volumes, and can be managed with AWS Systems Manager, including a shell through Session Manager, with no SSH key or open port.
 
@@ -213,11 +213,11 @@ What happens during `terraform apply` for a new deployment:
 5. **CloudFormation waits for a success signal from each instance**, up to `resource_signals.timeout`. Then the stack is complete.
 6. **Terraform creates the CodeDeploy deployment group**, if you asked for one, and the apply finishes. The instances are set up, but a load balancer may take a few more minutes to mark them healthy: a Network Load Balancer's first health checks take a few minutes.
 
-With the defaults, a new deployment takes about 3 minutes, on Amazon Linux 2023 or Ubuntu. Most of it is the instances' setup.
+With the defaults, a new deployment takes about 3 minutes, on Amazon Linux 2023 or Ubuntu. Most of it is the instances' setup. With `codedeploy`, each instance takes up to a minute and a half longer: AWS's installer restarts the agent right after the package has started it, and the agent takes about 75 seconds to stop.
 
 What runs at boot, by operating system:
 
-| Step | Amazon Linux 2023 | Ubuntu 22.04 and 24.04 |
+| Step | Amazon Linux 2023 | Ubuntu 22.04, 24.04 and 26.04 |
 |---|---|---|
 | Updates (`update_packages`) | `dnf upgrade` | `apt-get upgrade` |
 | CloudFormation helper scripts | Included in the AMI | The AMI's own, if it has them, linked into `/opt/aws/cfn-bootstrap/bin`; otherwise installed from Amazon S3 into a Python environment in `/opt/aws/cfn-bootstrap` |
@@ -225,7 +225,7 @@ What runs at boot, by operating system:
 | Swap file (`swap_size_mb`) | `/var/swapfile` | The same |
 | CloudWatch agent (`cloudwatch_agent`) | From the Amazon Linux repositories, with rsyslog for the log files | From the agent's Amazon S3 bucket in the Region |
 | EFS file system (`efs_file_system`) | The Amazon EFS client (`amazon-efs-utils`), with TLS | `stunnel` for TLS and the NFS client, because the Amazon EFS client is not packaged for Ubuntu |
-| CodeDeploy agent (`codedeploy`) | From the agent's Amazon S3 bucket in the Region, with Ruby | The same |
+| CodeDeploy agent (`codedeploy`) | Version 2 of the agent, with AWS's installer from the agent's Amazon S3 bucket in the Region | The same |
 | Your scripts (`user_data_scripts`) | In order, as root | The same |
 
 The setup runs at the first boot. The swap file and the file system mount are added to `/etc/fstab`, and the agents run as services, so all of them come back after a reboot.
@@ -405,7 +405,7 @@ module "web" {
 
 ### CodeDeploy
 
-The module creates a deployment group for the Auto Scaling group in your CodeDeploy application, and installs the CodeDeploy agent on each instance, unless the AMI already has it (in `/opt/codedeploy-agent` or as `/etc/init.d/codedeploy-agent`). Either way it starts the agent and checks that it is running; if it is not, the setup fails, so the instance does not wait silently for a deployment the agent never picks up. CodeDeploy then deploys the latest revision to every new instance before it enters service, through a lifecycle hook it adds to the group, including instances a rolling update or a scaling policy launches. The deployment group is created after the stack, so the instances launched when the stack is created get no revision; deploy once after the first apply.
+The module creates a deployment group for the Auto Scaling group in your CodeDeploy application, and installs the CodeDeploy agent on each instance, unless the AMI already has it (in `/opt/codedeploy-agent` or as `/etc/init.d/codedeploy-agent`). It installs version 2 of the agent, which needs no Ruby; an AMI's own agent is kept as it is, whatever its version. Either way it starts the agent and checks that it is running; if it is not, the setup fails, so the instance does not wait silently for a deployment the agent never picks up. CodeDeploy then deploys the latest revision to every new instance before it enters service, through a lifecycle hook it adds to the group, including instances a rolling update or a scaling policy launches. The deployment group is created after the stack, so the instances launched when the stack is created get no revision; deploy once after the first apply.
 
 The service role in `codedeploy.service_role_arn` needs `ec2:RunInstances`, `ec2:CreateTags` and `iam:PassRole` for the instances' role, besides the `AWSCodeDeployRole` managed policy, because the group uses a launch template. The [complete example](https://github.com/AutomateTheCloud/terraform-aws-autoscaling_group-linux/tree/main/examples/complete) shows the policy.
 
@@ -422,6 +422,12 @@ Ubuntu runs `apt-daily` (package lists and downloads) and `apt-daily-upgrade` (`
 - stop with a failure signal when the updates or the helper scripts' install fail, instead of carrying on without them.
 
 Your `user_data_scripts` run before the timers start again, so these jobs do not start during them either. The timers start again when the boot commands end, and catch up on a run they missed.
+
+### Ubuntu's package mirrors
+
+A mirror's name, such as `security.ubuntu.com`, stands for several servers. After an update is published, some of them can still be without its files while the package lists already name it, and `apt-get` stops with `404 Not Found` when it reaches one of those. In AWS, 2 of the 9 servers behind `security.ubuntu.com` were in that state for more than an hour after a security update, and 3 Ubuntu boots of 14 failed. So on Ubuntu, the boot commands try the updates (`update_packages`), and the install of Python's `venv` module for the helper scripts, up to 5 times, 30 seconds apart, and refresh the package lists before each new try. Packages already downloaded are kept. If the last try fails, the boot stops with a failure signal.
+
+The installs in the setup steps and in your `user_data_scripts` are not tried again. A script that installs packages can fail the same way: have it try again if that matters to you.
 
 ### Size limits
 
@@ -523,7 +529,7 @@ list(object({
 
 #### <a name="input_os"></a> [os](#input_os)
 
-Description: The operating system of the AMI: `al2023` (Amazon Linux 2023), `ubuntu22` (Ubuntu 22.04 LTS) or `ubuntu24` (Ubuntu 24.04 LTS). It picks the AMI when `ami_id` is not set, and the commands the instances run at boot.
+Description: The operating system of the AMI: `al2023` (Amazon Linux 2023), `ubuntu22` (Ubuntu 22.04 LTS), `ubuntu24` (Ubuntu 24.04 LTS) or `ubuntu26` (Ubuntu 26.04 LTS). It picks the AMI when `ami_id` is not set, and the commands the instances run at boot.
 
 Type: `string`
 

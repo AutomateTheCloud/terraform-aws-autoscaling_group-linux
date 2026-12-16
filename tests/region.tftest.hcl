@@ -161,7 +161,7 @@ run "other_partition" {
     error_message = "The managed policy must be in the Region's partition."
   }
   assert {
-    condition     = strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "https://aws-codedeploy-us-gov-west-1.s3.us-gov-west-1.amazonaws.com/latest/install")
+    condition     = strcontains(local.template.Resources.LaunchTemplate.Metadata["AWS::CloudFormation::Init"].codedeploy.commands["01_install"].command, "https://aws-codedeploy-us-gov-west-1.s3.us-gov-west-1.amazonaws.com/latestv2/install")
     error_message = "The CodeDeploy agent comes from the Region's bucket."
   }
 }
